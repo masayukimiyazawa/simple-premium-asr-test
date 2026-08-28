@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Vonage Premium ASR - リアルタイム文字起こし</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Hiragino Sans", Meiryo, sans-serif;
+      background: #0f172a;
+      color: #e2e8f0;
+      min-height: 100vh;
+    }
+    header {
+      background: #1e293b;
+      padding: 16px 24px;
+      border-bottom: 1px solid #334155;
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+    header h1 { font-size: 18px; margin: 0; flex: 1; white-space: nowrap; }
+    .badge {
+      font-size: 12px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: #065f46;
+      color: #a7f3d0;
+      border: 1px solid #10b981;
+    }
+    .badge.waiting { background: #451a03; color: #fde68a; border-color: #d97706; }
+    .status { font-size: 13px; color: #94a3b8; }
+    main { padding: 24px; max-width: 860px; margin: 0 auto; }
+    .live-box {
+      background: #1e293b;
+      border: 1px solid #334155;
+      border-radius: 12px;
+      padding: 16px 20px;
+      margin-bottom: 24px;
+    }
+    .live-box .label { font-size: 12px; color: #94a3b8; margin-bottom: 6px; }
+    #liveText { font-size: 22px; line-height: 1.5; min-height: 32px; color: #f8fafc; }
+    #liveText.placeholder { color: #475569; }
+    #transcripts { display: flex; flex-direction: column; gap: 12px; }
+    .card {
+      background: #1e293b;
+      border: 1px solid #334155;
+      border-left: 4px solid #38bdf8;
+      border-radius: 10px;
+      padding: 14px 16px;
+    }
+    .card .meta { font-size: 12px; color: #94a3b8; margin-bottom: 6px; }
+    .card .text { font-size: 17px; line-height: 1.6; }
+    .card .conf { margin-left: 8px; color: #34d399; }
+    .empty { color: #475569; padding: 20px; text-align: center; }
+    .log-bar {
+      background: #0b1220;
+      border: 1px solid #1e293b;
+      border-radius: 10px;
+      padding: 12px 16px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 12px;
+      max-height: 180px;
+      overflow: auto;
+      color: #64748b;
+      white-space: pre-wrap;
+      word-break: break-all;
+    }
+    .log-bar .title { color: #94a3b8; margin-bottom: 6px; }
+    .conn { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: #ef4444; }
+    .conn.connected { background: #22c55e; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>🎙️ Vonage Premium ASR リアルタイム文字起こし</h1>
+    <span class="badge waiting" id="statusBadge">待機中</span>
+    <span class="status">接続状態: <span class="conn" id="connDot"></span> <span id="connText">未接続</span></span>
+  </header>
+
+  <main>
+    <section class="live-box">
+      <div class="label">最新の発話認識 (リアルタイム)</div>
+      <div id="liveText" class="placeholder">発話を待っています…</div>
+    </section>
+
+    <section id="transcripts">
+      <div class="empty">認識結果がここに時系列で表示されます</div>
+    </section>
+
+    <section class="log-bar">
+      <div class="title">ブラウザコンソール(Debug)</div>
+      <div id="clientLog">socket.ioサーバーへ接続中...</div>
+    </section>
+  </main>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script>
+    const socket = io();
+    const transcriptsEl = document.getElementById('transcripts');
+    const liveTextEl = document.getElementById('liveText');
+    const statusBadge = document.getElementById('statusBadge');
+    const connDot = document.getElementById('connDot');
+    const connText = document.getElementById('connText');
+    const clientLog = document.getElementById('clientLog');
+    let callCount = 0;
+
+    function logClient(msg) {
+      const time = new Date().toLocaleTimeString('ja-JP');
+      const line = `[${time}] ${msg}`;
+      clientLog.textContent = (clientLog.textContent ? clientLog.textContent + '\n' : '') + line;
+      // DEBUG: mirror to the browser console as well
+      console.log(line);
+      clientLog.scrollTop = clientLog.scrollHeight;
+    }
+
+    socket.on('connect', () => {
+      connDot.classList.add('connected');
+      connText.textContent = '接続済み';
+      logClient('Socket.ioサーバーに接続しました (id=' + socket.id + ')');
+    });
+
+    socket.on('disconnect', () => {
+      connDot.classList.remove('connected');
+      connText.textContent = '切断';
+      logClient('Socket.io接続が切断されました');
+    });
+
+    socket.on('transcript', (data) => {
+      logClient('transcript受信: ' + JSON.stringify(data));
+
+      if (data.text) {
+        callCount += 1;
+        statusBadge.textContent = '認識中/通話中';
+        statusBadge.classList.remove('waiting');
+
+        // show as the latest live transcription
+        liveTextEl.textContent = data.text;
+        liveTextEl.classList.remove('placeholder');
+
+        // prepend a card to the history list
+        const empty = transcriptsEl.querySelector('.empty');
+        if (empty) empty.remove();
+
+        const card = document.createElement('div');
+        card.className = 'card';
+        card.innerHTML =
+          '<div class="meta">' +
+          '#' + callCount +
+          ' · ' + new Date().toLocaleString('ja-JP') +
+          (data.confidence ? ' <span class="conf">confidence: ' + data.confidence + '</span>' : '') +
+          '</div>' +
+          '<div class="text">' + escapeHtml(data.text) + '</div>';
+        transcriptsEl.prepend(card);
+      } else {
+        liveTextEl.textContent = '認識できませんでした。もう一度お話しください。';
+        liveTextEl.classList.remove('placeholder');
+      }
+    });
+
+    function escapeHtml(s) {
+      return s.replace(/[&<>"']/g, (c) => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+      }[c]));
+    }
+  </script>
+</body>
+</html>

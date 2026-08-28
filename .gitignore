@@ -1,0 +1,20 @@
+# Dependencies
+node_modules/
+
+# Environment / secrets
+.env
+.env.*
+!.env.example
+
+# Private keys / credentials
+*.pem
+*.key
+*.p12
+*.cer
+
+# Logs
+*.log
+
+# Cloudflare Tunnel credentials (key files live outside the repo by default,
+# but if copied in, keep them out of version control)
+cloudflared/
